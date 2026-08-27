@@ -44,13 +44,6 @@ spring:
       max-file-size: 50MB
       max-request-size: 50MB
   
-  # Batch Configuration
-  batch:
-    job:
-      enabled: true
-    jdbc:
-      initialize-database: always
-
   # Spring AI Configuration
   ai:
     openai:
@@ -117,11 +110,27 @@ app:
   
   embedding:
     batch-size: 100
-    retry-max-attempts: 3
-    retry-delay-millis: 1000
-  
+
   kafka:
     topics:
       document-ingested: document-ingested
       embedding-completed: embedding-completed
       ingestion-failed: ingestion-failed
+
+# Resilience4j — protects ingestion from a slow/unavailable embedding provider
+resilience4j:
+  circuitbreaker:
+    instances:
+      openai-embedding:
+        sliding-window-size: 20
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 15s
+        permitted-number-of-calls-in-half-open-state: 3
+  retry:
+    instances:
+      openai-embedding:
+        max-attempts: 3
+        wait-duration: 1s
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2

@@ -13,10 +13,6 @@ spring:
     openai:
       api-key: ${OPENAI_API_KEY:}
 
-  batch:
-    job:
-      enabled: false  # don't auto-run batch jobs on startup in local dev
-
 logging:
   level:
     com.enterprise: DEBUG

@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
 /**
  * Gateway filter referenced as "AuthFilter" in application.yml.
@@ -33,8 +34,7 @@ public class AuthFilterGatewayFilterFactory
                         .flatMap(ctx -> {
                             if (ctx.getAuthentication() == null ||
                                     !ctx.getAuthentication().isAuthenticated()) {
-                                exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-                                return exchange.getResponse().setComplete();
+                                return unauthorized(exchange);
                             }
                             Object principal = ctx.getAuthentication().getPrincipal();
                             String userId = (principal instanceof Jwt jwt)
@@ -47,7 +47,15 @@ public class AuthFilterGatewayFilterFactory
                                     .build();
                             return chain.filter(exchange.mutate().request(mutated).build());
                         })
-                        .switchIfEmpty(chain.filter(exchange)); // permit unauthenticated if security allows
+                        // An empty security context means the request was never authenticated
+                        // (e.g. no JWT presented). Fail closed instead of forwarding it upstream
+                        // without an X-User-ID — the previous fallback silently let it through.
+                        .switchIfEmpty(Mono.defer(() -> unauthorized(exchange)));
+    }
+
+    private Mono<Void> unauthorized(org.springframework.web.server.ServerWebExchange exchange) {
+        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+        return exchange.getResponse().setComplete();
     }
 
     public static class Config {}

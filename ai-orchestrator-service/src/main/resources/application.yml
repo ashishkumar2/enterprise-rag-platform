@@ -73,9 +73,9 @@ spring:
   ai:
     openai:
       api-key: ${OPENAI_API_KEY:}
-      model: ${OPENAI_MODEL:gpt-4}
       chat:
         options:
+          model: ${OPENAI_MODEL:gpt-4}
           temperature: 0.7
           max-tokens: 2000
       embedding:
@@ -86,7 +86,9 @@ spring:
       openai:
         api-key: ${AZURE_OPENAI_KEY:}
         endpoint: ${AZURE_OPENAI_ENDPOINT:}
-        deployment-name: ${AZURE_OPENAI_DEPLOYMENT_ID:gpt-4}
+        chat:
+          options:
+            deployment-name: ${AZURE_OPENAI_DEPLOYMENT_ID:gpt-4}
 
 # Server Configuration
 server:
@@ -155,3 +157,37 @@ app:
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     per-minute: ${RATE_LIMIT_PER_MINUTE:60}
+
+  features:
+    agents-enabled: ${FEATURE_AGENTS_ENABLED:false}
+
+# Resilience4j — protects the orchestrator from a slow/unavailable OpenAI backend
+resilience4j:
+  circuitbreaker:
+    instances:
+      openai-chat:
+        sliding-window-size: 20
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 15s
+        permitted-number-of-calls-in-half-open-state: 3
+        slow-call-duration-threshold: 20s
+        slow-call-rate-threshold: 80
+      openai-embedding:
+        sliding-window-size: 20
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 15s
+        permitted-number-of-calls-in-half-open-state: 3
+  retry:
+    instances:
+      openai-chat:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+      openai-embedding:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
