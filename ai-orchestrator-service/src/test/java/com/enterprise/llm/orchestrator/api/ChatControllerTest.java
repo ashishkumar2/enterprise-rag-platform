@@ -1,16 +1,19 @@
 package com.enterprise.llm.orchestrator.api;
 
+import com.enterprise.llm.orchestrator.config.SecurityConfig;
 import com.enterprise.llm.orchestrator.model.ChatRequest;
 import com.enterprise.llm.orchestrator.model.ChatResponse;
 import com.enterprise.llm.orchestrator.service.ChatService;
+import com.enterprise.llm.orchestrator.service.ConversationMemoryService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -19,7 +22,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+// Imports the orchestrator's real SecurityConfig (CSRF disabled, stateless REST) so this
+// slice test exercises the same security rules as production instead of Spring Boot's
+// CSRF-enabled defaults, which don't apply to this always-behind-the-gateway service.
 @WebMvcTest(ChatController.class)
+@Import(SecurityConfig.class)
 @WithMockUser
 class ChatControllerTest {
 
@@ -29,8 +36,11 @@ class ChatControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private ChatService chatService;
+
+    @MockitoBean
+    private ConversationMemoryService memoryService;
 
     @Test
     void chat_givenValidRequest_returns200WithResponse() throws Exception {

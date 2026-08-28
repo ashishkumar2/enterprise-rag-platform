@@ -34,11 +34,16 @@ class ChunkingServiceTest {
     }
 
     @Test
-    void chunk_textShorterThanMinSize_returnsEmpty() {
-        // min chunk size is 100; give it 50 chars
+    void chunk_textShorterThanMinSize_stillReturnsOneChunk() {
+        // min chunk size is 100; give it 50 chars. minChunkSize exists to drop tiny
+        // *trailing* fragments left over from the overlap arithmetic, not to discard a
+        // document outright just because the whole thing is short — that would silently
+        // vanish a valid upload from the RAG index with no error anywhere in the pipeline.
+        // (This previously asserted an empty result; that was the bug, not this test.)
         String text = "A".repeat(50);
         List<String> chunks = chunkingService.chunk(text);
-        assertThat(chunks).isEmpty();
+        assertThat(chunks).hasSize(1);
+        assertThat(chunks.get(0)).hasSize(50);
     }
 
     @Test

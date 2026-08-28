@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.apache.tika.exception.TikaException;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.parser.AutoDetectParser;
@@ -58,7 +59,7 @@ public class DocumentIngestionService {
             logger.info("Chunked document: documentId={}, chunks={}", documentId, chunks.size());
 
             // 3. Generate embeddings in batches
-            List<List<Double>> embeddings = embeddingService.embedAll(chunks);
+            List<float[]> embeddings = embeddingService.embedAll(chunks);
 
             // 4. Persist chunks + embeddings to pgvector
             persistChunks(documentId, chunks, embeddings);
@@ -68,8 +69,7 @@ public class DocumentIngestionService {
             documentRepository.save(doc);
 
             // 6. Publish Kafka event for downstream consumers
-            kafkaTemplate.send("document-ingested", documentId.toString(),
-                    new DocumentIngestedEvent(documentId, doc.getFilename(), chunks.size()));
+            publish("document-ingested", documentId, new DocumentIngestedEvent(documentId, doc.getFilename(), chunks.size()));
 
             logger.info("Ingestion complete: documentId={}, chunks={}", documentId, chunks.size());
 
@@ -77,9 +77,15 @@ public class DocumentIngestionService {
             logger.error("Ingestion failed: documentId={}", documentId, e);
             doc.markFailed(e.getMessage());
             documentRepository.save(doc);
-            kafkaTemplate.send("ingestion-failed", documentId.toString(),
-                    new IngestionFailedEvent(documentId, doc.getFilename(), e.getMessage()));
+            publish("ingestion-failed", documentId, new IngestionFailedEvent(documentId, doc.getFilename(), e.getMessage()));
         }
+    }
+
+    /** Removes a document and its associated pgvector chunks. */
+    public void deleteDocument(UUID documentId) {
+        jdbcTemplate.update("DELETE FROM document_chunks WHERE document_id = ?", documentId);
+        documentRepository.deleteById(documentId);
+        logger.info("Document deleted: documentId={}", documentId);
     }
 
     private String extractText(byte[] fileBytes) throws IOException, SAXException, TikaException {
@@ -90,7 +96,7 @@ public class DocumentIngestionService {
         return handler.toString();
     }
 
-    private void persistChunks(UUID documentId, List<String> chunks, List<List<Double>> embeddings) {
+    private void persistChunks(UUID documentId, List<String> chunks, List<float[]> embeddings) {
         for (int i = 0; i < chunks.size(); i++) {
             String vectorLiteral = toVectorLiteral(embeddings.get(i));
             jdbcTemplate.update(
@@ -103,8 +109,27 @@ public class DocumentIngestionService {
         }
     }
 
-    private String toVectorLiteral(List<Double> embedding) {
-        return "[" + embedding.stream().map(Object::toString).collect(Collectors.joining(",")) + "]";
+    private String toVectorLiteral(float[] embedding) {
+        return "[" + IntStream.range(0, embedding.length)
+                .mapToObj(i -> Float.toString(embedding[i]))
+                .collect(Collectors.joining(",")) + "]";
+    }
+
+    /**
+     * Kafka producer failures used to be silently dropped (fire-and-forget with no
+     * callback), which meant a downstream consumer could miss a completion/failure event
+     * with nothing in the logs to explain why. Log delivery failures so they're observable;
+     * ingestion status itself is still authoritative in Postgres regardless of Kafka.
+     */
+    private void publish(String topic, UUID key, Object event) {
+        kafkaTemplate.send(topic, key.toString(), event).whenComplete((result, ex) -> {
+            if (ex != null) {
+                logger.error("Failed to publish event to topic={}, key={}: {}", topic, key, ex.getMessage(), ex);
+            } else {
+                logger.debug("Published event to topic={}, key={}, offset={}",
+                        topic, key, result.getRecordMetadata().offset());
+            }
+        });
     }
 
     public record DocumentIngestedEvent(UUID documentId, String filename, int chunkCount) {}

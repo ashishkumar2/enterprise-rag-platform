@@ -50,19 +50,35 @@ public class ChunkingService {
             }
 
             String chunk = normalised.substring(start, end).trim();
-            if (chunk.length() >= minChunkSize) {
+            // minChunkSize exists to drop tiny orphan tail fragments produced by the
+            // overlap arithmetic — it must never discard the first chunk, or a short
+            // document (or the only chunk of any document) silently vanishes from the
+            // index with no error anywhere in the pipeline.
+            if (chunk.length() >= minChunkSize || chunks.isEmpty()) {
                 chunks.add(chunk);
             }
 
-            // Advance by chunkSize minus overlap
-            start = end - chunkOverlap;
+            // Advance by chunkSize minus overlap. When a paragraph/sentence boundary pulls
+            // `end` in close to `start` (shorter than the overlap itself), start - overlap
+            // can land at or before the current start, which never advances the window and
+            // loops forever, eventually exhausting the heap on any real document. Guard by
+            // falling back to no overlap for that one boundary-driven chunk so the window
+            // always moves forward.
+            int nextStart = end - chunkOverlap;
+            if (nextStart <= start) {
+                nextStart = end;
+            }
+            start = nextStart;
             if (start <= 0 || start >= normalised.length()) break;
         }
         return chunks;
     }
 
     private int lastSentenceBoundary(String text, int from, int to) {
-        for (int i = to - 1; i > from; i--) {
+        // Allow a short lookahead past the nominal chunk-size cutoff so a sentence end
+        // just beyond it is still found instead of forcing a hard mid-word cut.
+        int searchLimit = Math.min(to + minChunkSize, text.length());
+        for (int i = searchLimit - 1; i > from; i--) {
             char c = text.charAt(i);
             if ((c == '.' || c == '!' || c == '?') &&
                     i + 1 < text.length() && text.charAt(i + 1) == ' ') {
